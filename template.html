@@ -187,12 +187,16 @@ function load() {
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 function normalize() {
   if (!Array.isArray(S.hidden)) S.hidden = [];
+  const validVi = new Set(WORDS_DATA.map(w => w[1]));
+  S.hidden = [...new Set(S.hidden.filter(v => validVi.has(v)))];
+  if (!Array.isArray(S.fav)) S.fav = [];
+  S.fav = S.fav.filter(id => Number.isInteger(id) && id >= 0 && id < WORDS_DATA.length);
   if (![10, 20, 50, 100].includes(S.set.perDay)) S.set.perDay = S.set.perDay >= 200 ? 100 : 10;
 }
 
 /* ============ 隐藏词（自定义词库） ============ */
 const HIDDEN_TIP = '已隐藏的单词不会出现在学习、测验、生词本和词表中，可在词表页底部「已隐藏」中恢复';
-function isHidden(id) { return S.hidden.includes(WORDS_DATA[id][1]); }
+function isHidden(id) { return !!WORDS_DATA[id] && S.hidden.includes(WORDS_DATA[id][1]); }
 function visCount() { return WORDS_DATA.length - S.hidden.length; }
 function visIds() { const out = []; WORDS_DATA.forEach((w, i) => { if (!S.hidden.includes(w[1])) out.push(i); }); return out; }
 function hideWordNow(id) {
@@ -210,7 +214,7 @@ function hideWord(id) {
 function restoreWord(id) {
   const v = WORDS_DATA[id][1];
   S.hidden = S.hidden.filter(x => x !== v);
-  save(); renderHidden(); toast('已恢复：' + v);
+  save(); hideModal(); renderHidden(); toast('已恢复：' + v);
 }
 function renderHidden() {
   $('#topbar').innerHTML = '<div class="topbar-row"><button class="btn-back" onclick="renderWords()">‹</button><h1 style="font-size:17px">已隐藏词汇</h1></div>';
@@ -404,7 +408,7 @@ function renderHome() {
     '<div class="stat-grid">' +
       '<div class="stat"><div class="n">' + learnedCount() + '</div><div class="l">已学</div></div>' +
       '<div class="stat"><div class="n">' + masterCount() + '</div><div class="l">已掌握</div></div>' +
-      '<div class="stat"><div class="n">' + S.fav.length + '</div><div class="l">生词本</div></div>' +
+      '<div class="stat"><div class="n">' + S.fav.filter(id => !isHidden(id)).length + '</div><div class="l">生词本</div></div>' +
       '<div class="stat"><div class="n">' + due + '</div><div class="l">待复习</div></div>' +
     '</div>' +
     '<div style="margin-top:14px">' + startBtn + '</div>' +
@@ -429,7 +433,7 @@ function weekBars() {
   });
   return html;
 }
-function quickTest(mode) { TEST = { mode, scope: 'learned', count: 10, qs: null, i: 0, right: 0, wrong: [] }; buildTest(); }
+function quickTest(mode, scope = 'learned') { TEST = { mode, scope, count: 10, qs: null, i: 0, right: 0, wrong: [], _locked: false }; buildTest(); }
 
 /* ============ 学习会话 ============ */
 let Sess = null;
@@ -458,7 +462,9 @@ function renderStudy() {
       '<button class="btn no" onclick="answer(false)">✗ 不认识</button>' +
       '<button class="btn yes" onclick="answer(true)">✓ 认识</button>' +
     '</div>';
-  if (S.set.auto) setTimeout(() => speak(WORDS_DATA[Sess.ids[Sess.i]][1]), 250);
+  const curIdx = Sess.i;
+  const speakWord = w[1];
+  if (S.set.auto) setTimeout(() => { if (Sess && Sess.i === curIdx) speak(speakWord); }, 250);
 }
 let flipped = false;
 function flipCard() {
@@ -573,7 +579,7 @@ function renderTestQ() {
     const opts = shuffle([...q.dists.map(d => WORDS_DATA[d][2]), w[2]].map((z, idx) => ({ z, idx })));
     body = '<div style="text-align:center;margin:20px 0 6px"><button class="speak" style="font-size:34px;width:80px;height:80px;border-radius:50%;background:var(--grad);color:#fff;border:none;cursor:pointer" onclick="speak(\'' + esc(w[1]).replace(/'/g, "\\'") + '\')">🔊</button></div>' +
       '<div class="qsub">听发音，选择正确意思</div>' +
-      '<div class="opts">' + opts.map(o => '<button class="opt" onclick="checkOpt(this, \'' + esc(o.z).replace(/'/g, "\\'") + '\')">' + esc(o.z) + '</button>').join('') + '</div>';
+      '<div class="opts">' + opts.map(o => '<button class="opt" data-z="' + esc(o.z) + '" onclick="checkOpt(this, \'' + esc(o.z).replace(/'/g, "\\'") + '\')">' + esc(o.z) + '</button>').join('') + '</div>';
   } else {
     body = '<div class="qword" style="font-size:22px">' + esc(w[2]) + '</div>' +
       '<div class="qsub">输入对应的越南语单词</div>' +
@@ -586,7 +592,8 @@ function renderTestQ() {
     '<span class="chip">' + (S.learned[TEST.qs[TEST.i].id] ? '复习' : '新') + '</span></div>' +
     '<div class="card" style="min-height:320px">' + body + '</div>';
   if (TEST.mode === 'type') setTimeout(() => { const el = $('#tinput'); if (el) el.focus(); }, 60);
-  if (TEST.mode === 'listen' && S.set.auto) setTimeout(() => speak(w[1]), 400);
+  const curTestIdx = TEST.i;
+  if (TEST.mode === 'listen' && S.set.auto) setTimeout(() => { if (TEST && TEST.qs && TEST.i === curTestIdx && TEST.mode === 'listen') speak(w[1]); }, 400);
 }
 function modeName(m) { return { zh: '四选一', listen: '听音选义', type: '拼写' }[m]; }
 function checkOpt(btn, z) {
@@ -607,16 +614,28 @@ function hintType() {
   toast('答案：' + w[1]);
   const el = $('#tinput'); if (el) el.value = '';
 }
+function matchTypeAnswer(val, target) {
+  const norm = s => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const v = norm(val);
+  if (!v) return false;
+  if (v === norm(target)) return true;
+  if (target.includes('/')) return target.split('/').some(part => norm(part) === v);
+  return false;
+}
 function checkType() {
-  const el = $('#tinput'); const val = (el.value || '').trim();
+  if (!TEST || !TEST.qs || TEST._locked) return;
+  const el = $('#tinput');
+  if (!el) return;
+  const val = (el.value || '').trim();
   if (!val) return;
+  TEST._locked = true;
   const w = WORDS_DATA[TEST.qs[TEST.i].id];
-  const ok = val === w[1];
+  const ok = matchTypeAnswer(val, w[1]);
   el.style.borderColor = ok ? 'var(--ok)' : 'var(--bad)';
   if (!ok) { toast('正确：' + w[1]); TEST.wrong.push(TEST.qs[TEST.i].id); }
   else TEST.right++;
   applyTestSRS(TEST.qs[TEST.i].id, ok);
-  setTimeout(() => { el.style.borderColor = ''; TEST.i++; if (TEST.i >= TEST.qs.length) renderTestResult(); else renderTestQ(); }, 900);
+  setTimeout(() => { TEST._locked = false; el.style.borderColor = ''; TEST.i++; if (TEST.i >= TEST.qs.length) renderTestResult(); else renderTestQ(); }, 900);
 }
 function applyTestSRS(id, ok) { if (S.learned[id]) { updateSRS(id, ok); markPractice(false); } }
 function renderTestResult() {
@@ -650,7 +669,7 @@ function renderFav() {
   const list = S.fav.filter(id => !isHidden(id)).slice().reverse();
   $('#main').innerHTML =
     (list.length ? '<div style="display:flex;gap:10px;margin-bottom:12px">' +
-      '<button class="btn soft sm" onclick="quickTest(\'zh\')" style="margin:0">📝 自测生词</button>' +
+      '<button class="btn soft sm" onclick="quickTest(\'zh\',\'fav\')" style="margin:0">📝 自测生词</button>' +
       '<button class="btn soft sm" onclick="flashFav()" style="margin:0">🃏 闪卡复习</button>' +
       '<button class="btn soft sm" onclick="exportFav()" style="margin:0">🖨️ 导出打印</button>' +
     '</div>' : '') +
@@ -726,11 +745,21 @@ function renderWords() {
 }
 function openTopic(i) {
   WORD_FILTER = { topic: i, q: '' };
-  renderWordList();
+  renderWordList(true);
 }
-function renderWordList() {
+function renderWordList(resetShell) {
   WORD_FILTER.active = true;
   $('#topbar').innerHTML = '<div class="topbar-row"><button class="btn-back" onclick="renderWords()">‹</button><h1 style="font-size:17px">' + (WORD_FILTER.topic < 0 ? '全部词汇' : esc(shortTopic(TOPICS[WORD_FILTER.topic]))) + '</h1></div>';
+  if (resetShell || !$('#word-search')) {
+    $('#main').innerHTML =
+      '<input id="word-search" class="search" placeholder="🔍 搜索越南语或中文…" value="' + esc(WORD_FILTER.q) + '" oninput="WORD_FILTER.q=this.value;WORD_FILTER._n=400;renderWordListBody()">' +
+      '<div id="word-list-body"></div>';
+  }
+  renderWordListBody();
+}
+function renderWordListBody() {
+  const box = $('#word-list-body');
+  if (!box) return;
   const q = (WORD_FILTER.q || '').toLowerCase();
   let ids = [];
   WORDS_DATA.forEach((w, i) => {
@@ -742,8 +771,7 @@ function renderWordList() {
   ids.sort((a, b) => { const ta = TOPICS.indexOf(WORDS_DATA[a][0]), tb = TOPICS.indexOf(WORDS_DATA[b][0]); return ta !== tb ? ta - tb : a - b; });
   const total = ids.length;
   const shown = ids.slice(0, WORD_FILTER._n || 400);
-  $('#main').innerHTML =
-    '<input class="search" placeholder="🔍 搜索越南语或中文…" value="' + esc(WORD_FILTER.q) + '" oninput="WORD_FILTER.q=this.value;WORD_FILTER._n=400;renderWordList()">' +
+  box.innerHTML =
     '<p style="font-size:12px;color:var(--sub);margin-bottom:6px">共 ' + total + ' 词 · 已显示 ' + shown.length + '</p>' +
     shown.map(id => {
       const w = WORDS_DATA[id];
@@ -752,11 +780,11 @@ function renderWordList() {
         '<span class="emoji">' + emojiFor(w[0]) + '</span>' +
         '<div style="flex:1"><div class="v">' + esc(w[1]) + '</div><div class="m">' + esc(w[2]) + '</div></div>' +
         '<button class="icon-btn" onclick="event.stopPropagation();speak(\'' + esc(w[1]).replace(/'/g, "\\'") + '\')">🔊</button>' +
-        '<button class="icon-btn' + (fav ? ' on' : '') + '" onclick="event.stopPropagation();toggleFav(' + id + ');renderWordList()">' + (fav ? '⭐' : '☆') + '</button>' +
+        '<button class="icon-btn' + (fav ? ' on' : '') + '" onclick="event.stopPropagation();toggleFav(' + id + ');renderWordListBody()">' + (fav ? '⭐' : '☆') + '</button>' +
         '<button class="icon-btn" onclick="event.stopPropagation();hideWord(' + id + ')">🙈</button>' +
       '</div>';
     }).join('') +
-    (shown.length < total ? '<div style="margin-top:14px"><button class="btn gray sm" onclick="WORD_FILTER._n=(WORD_FILTER._n||400)+400;renderWordList()">加载更多（' + (total - shown.length) + '）</button></div>' : '');
+    (shown.length < total ? '<div style="margin-top:14px"><button class="btn gray sm" onclick="WORD_FILTER._n=(WORD_FILTER._n||400)+400;renderWordListBody()">加载更多（' + (total - shown.length) + '）</button></div>' : '');
 }
 
 /* ============ 我的 ============ */
@@ -806,7 +834,7 @@ function renderMe() {
       '<button class="btn sm" style="width:auto;padding:8px 16px;background:var(--bad)" onclick="resetData()">清空</button></div>' +
     '</div>' +
     '<input type="file" id="imp" accept="application/json" style="display:none" onchange="importData(this)">' +
-    '<div class="foot-note">版本 v1.8.2 · 词库 2026-11-23<br>' + total + ' 词 · ' + TOPICS.length + ' 类 · PWA 离线 App</div>';
+    '<div class="foot-note">版本 v1.8.3 · 词库 2026-11-23<br>' + total + ' 词 · ' + TOPICS.length + ' 类 · PWA 离线 App</div>';
 }
 function heatmap() {
   let html = '';
@@ -876,7 +904,7 @@ function maybeWxGuide() {
 }
 switchTab('home');
 maybeWxGuide();
-window.addEventListener('keydown', e => { if (e.key === 'Enter' && TEST && TEST.mode === 'type') { e.preventDefault(); checkType(); } });
+window.addEventListener('keydown', e => { if (e.key === 'Enter' && TEST && TEST.mode === 'type' && $('#tinput')) { e.preventDefault(); checkType(); } });
 </script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

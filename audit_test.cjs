@@ -217,6 +217,75 @@ function check(name, cond, extra = '') {
   const backupJson = await page.evaluate(() => JSON.stringify(S));
   check('12. 数据备份序列化有效', backupJson.includes('"learned"') && backupJson.includes('"fav"'), '');
 
+  // ----------------------------------------------------
+  // 13. v1.8.3 交互与边界回归测试
+  // ----------------------------------------------------
+  // 13.1 生词本「自测生词」使用 fav 范围而非 learned
+  await page.evaluate(() => { S.learned = {}; S.fav = [5, 10]; save(); switchTab('fav'); });
+  await page.waitForTimeout(150);
+  await page.locator('button:has-text("自测生词")').click();
+  await page.waitForTimeout(150);
+  const favQuizCheck = await page.evaluate(() => TEST && TEST.scope === 'fav' && Array.isArray(TEST.qs) && TEST.qs.length === 2);
+  check('13. 生词本「自测生词」正确按 fav 范围出题', favQuizCheck, '');
+
+  // 13.2 听音选义答错时高亮正确答案 (data-z 存在)
+  await page.evaluate(() => quickTest('listen', 'fav'));
+  await page.waitForTimeout(150);
+  const listenHasDataZ = await page.evaluate(() => [...document.querySelectorAll('#main .opt')].every(b => !!b.dataset.z));
+  check('13. 听音选义选项包含 data-z 用于高亮答案', listenHasDataZ, '');
+  const wrongHighlightOk = await page.evaluate(() => {
+    const ans = WORDS_DATA[TEST.qs[TEST.i].id][2];
+    const wrongBtn = [...document.querySelectorAll('#main .opt')].find(b => b.dataset.z !== ans);
+    if (!wrongBtn) return false;
+    wrongBtn.click();
+    const rightBtn = [...document.querySelectorAll('#main .opt')].find(b => b.dataset.z === ans);
+    return wrongBtn.classList.contains('wrong') && !!rightBtn && rightBtn.classList.contains('right');
+  });
+  check('13. 听音选义答错后高亮正确答案', wrongHighlightOk, '');
+  await page.waitForTimeout(750);
+
+  // 13.3 词表搜索框输入不丢焦点
+  await page.locator('.tab:has-text("词表")').click();
+  await page.waitForTimeout(150);
+  await page.locator('.topic-row').first().click();
+  await page.waitForTimeout(150);
+  await page.locator('#word-search').focus();
+  await page.keyboard.type('Một', { delay: 30 });
+  await page.waitForTimeout(150);
+  const searchStillFocused = await page.evaluate(() => document.activeElement && document.activeElement.id === 'word-search' && document.activeElement.value === 'Một');
+  check('13. 词表搜索连续输入不丢失焦点', searchStillFocused, '');
+
+  // 13.4 拼写测验不区分大小写 + 支持斜杠同义词 + 防连点
+  const matchOk = await page.evaluate(() =>
+    matchTypeAnswer('xin chào', 'Xin chào') &&
+    matchTypeAnswer('cốc', 'Cốc / Ly') &&
+    matchTypeAnswer('LY', 'Cốc / Ly') &&
+    !matchTypeAnswer('sai', 'Cốc / Ly')
+  );
+  check('13. 拼写判定支持大小写与斜杠同义词', matchOk, '');
+
+  await page.evaluate(() => quickTest('type', 'fav'));
+  await page.waitForTimeout(150);
+  const firstAns = await page.evaluate(() => WORDS_DATA[TEST.qs[0].id][1].toLowerCase());
+  await page.locator('#tinput').fill(firstAns);
+  await page.locator('.type-box button').click();
+  await page.locator('.type-box button').click(); // 连点测试
+  const lockWorked = await page.evaluate(() => TEST.right === 1 && TEST._locked === true);
+  check('13. 拼写判定防连点与大小写不敏感生效', lockWorked, '');
+  await page.waitForTimeout(950);
+
+  // 13.5 normalize 清理失效隐藏词 + 弹窗恢复自动关闭
+  const normCleanOk = await page.evaluate(() => {
+    S.hidden = ['__INVALID_OLD_WORD__', WORDS_DATA[0][1]];
+    normalize();
+    return S.hidden.length === 1 && S.hidden[0] === WORDS_DATA[0][1] && visCount() === WORDS_DATA.length - 1;
+  });
+  check('13. normalize 自动清理失效隐藏词', normCleanOk, '');
+
+  await page.evaluate(() => { wordModal(0); restoreWord(0); });
+  const modalClosedAfterRestore = await page.evaluate(() => document.querySelector('#mask').classList.contains('hide') && S.hidden.length === 0);
+  check('13. 弹窗内恢复隐藏词后自动关闭弹窗', modalClosedAfterRestore, '');
+
   await browser.close();
 
   console.log('\n==============================');

@@ -11,7 +11,7 @@ APP_NAME = "越南语千词斩"
 APP_SHORT = "越南语千词斩"
 APP_DESC = "越南语词汇学习 PWA · 4621 词 · 12 大类 · 离线可用"
 THEME_COLOR = "#4aa3df"
-CACHE_NAME = "vnvocab-v9"
+CACHE_NAME = "vnvocab-v10"
 
 
 def main() -> int:

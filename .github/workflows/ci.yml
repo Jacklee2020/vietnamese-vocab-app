@@ -57,7 +57,7 @@ jobs:
         run: |
           npm install playwright
           npx playwright install chromium --with-deps
-      - name: 运行全版本特性审计测试 (28 项)
+      - name: 运行全版本特性审计测试 (36 项)
         run: node audit_test.cjs
       - name: 运行核心流程回归测试
         run: node test_app.cjs
